@@ -93,13 +93,14 @@ try {
     if ($pair.Count -ne 1) { throw 'Expected one CSV row for the five-byte text files.' }
     Invoke-DirNamesStep @('rename', $csv, $third, '--apply') 1
     Invoke-DirNamesStep @('rename', $csv, $second)
-    $expectedSecond = $a + $keepB
+    # Keep the target extension exactly, even if the reference uses a different case.
+    $expectedSecond = @{ 'sub\Notes.TXT'='11111'; 'Data.bin'='abcde'; 'A.zip'='1'; 'B.zip'='22' } + $keepB
     Invoke-DirNamesStep @('rename', $csv, $second, '--apply')
     Invoke-DirNamesStep @('rename', $csv, $second, '--apply') 1
 
     # The first side must still use the original names recorded in the same CSV.
     Invoke-DirNamesStep @('rename', $csv, $first)
-    $expectedFirst = $b + $keepA
+    $expectedFirst = @{ 'sub\001.txt'='11111'; '002.bin'='abcde'; 'B.zip'='1'; 'A.zip'='22' } + $keepA
     Invoke-DirNamesStep @('rename', $csv, $first, '--apply')
     Invoke-DirNamesStep @('undo', $csv, $third, '--apply') 1
     Invoke-DirNamesStep @('undo', $csv, $second)

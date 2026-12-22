@@ -6,17 +6,19 @@ using System.Text;
 internal static partial class DirNames {
     const string Ready = "Переименовать", Same = "Имя совпадает", Many = "Несколько вариантов";
     const string Only1 = "Только в первой", Only2 = "Только во второй";
-    const string Taken = "Имя занято", Duplicate = "Конфликт имён";
+    const string Taken = "Имя занято", Duplicate = "Конфликт имён", UnsafeName = "Имя не подходит";
     sealed class Group {
         public int Id;
-        public string Status;
+        public string Status, Proposed;
         public List<Item> A = new List<Item>(), B = new List<Item>();
-        public string Target { get { return Join(B[0].Dir,A[0].Name); } }
+        public string Target { get { return Join(B[0].Dir,Proposed); } }
+        public string NewName { get { return Status==Ready ? Proposed : ""; } }
     }
     // Key independent of the file's name, parent directory, timestamp and position.
-    static void Collect(List<Item> files, bool first, List<Group> groups, Dictionary<string,Group> keys) {
+    static void Collect(List<Item> files, bool first, bool sizeOnly, List<Group> groups, Dictionary<string,Group> keys) {
         foreach (var item in files) {
-            string key = Number(item.Bytes) + "|" + Extension(item.Name);
+            string key = Number(item.Bytes);
+            if (!sizeOnly) key += "|" + Extension(item.Name);
             Group g;
             if (!keys.TryGetValue(key,out g)) {
                 g = new Group { Id=groups.Count+1 };
@@ -26,11 +28,11 @@ internal static partial class DirNames {
             (first ? g.A : g.B).Add(item);
         }
     }
-    static List<Group> MatchGroups(Listing a, Listing b,out List<Group> inverse) {
+    static List<Group> MatchGroups(Listing a, Listing b, bool sizeOnly, out List<Group> inverse) {
         var groups = new List<Group>();
         var keys = new Dictionary<string,Group>(CI);
-        Collect(a.Files,true,groups,keys);
-        Collect(b.Files,false,groups,keys);
+        Collect(a.Files,true,sizeOnly,groups,keys);
+        Collect(b.Files,false,sizeOnly,groups,keys);
         inverse=new List<Group>(groups.Count);
         foreach (var g in groups) inverse.Add(new Group { Id=g.Id,A=g.B,B=g.A });
         Resolve(groups,b);
@@ -44,10 +46,15 @@ internal static partial class DirNames {
             if (g.A.Count==0) g.Status=Only2;
             else if (g.B.Count==0) g.Status=Only1;
             else if (g.A.Count!=1 || g.B.Count!=1) g.Status=Many;
-            else if (g.A[0].Name==g.B[0].Name) g.Status=Same;
             else {
+                string current=g.B[0].Name;
+                g.Proposed=NameWithOwnExtension(g.A[0].Name,current);
                 Group prev;
-                if (b.Dirs.Contains(g.Target)) g.Status=Taken;
+                // A dotted stem would give an extensionless file a new extension.
+                // A longer target suffix can also exceed the Windows name limit.
+                if (!ValidLeaf(g.Proposed) || Extension(g.Proposed)!=Extension(current)) g.Status=UnsafeName;
+                else if (g.Proposed==current) g.Status=Same;
+                else if (b.Dirs.Contains(g.Target)) g.Status=Taken;
                 else if (destinations.TryGetValue(g.Target,out prev)) {
                     g.Status=Duplicate;
                     prev.Status=Duplicate;
@@ -76,28 +83,32 @@ internal static partial class DirNames {
     static void WriteRow(TextWriter w, Group g, Group opposite, Item a, Item b,Result result) {
         Item f = a ?? b;
         if (InWindow) result.Rows.Add(new ViewRow(g,a,b,result.Root));
-        w.WriteLine(String.Join(";", new [] {
-            Csv(a==null ? "" : a.Name), Csv(b==null ? "" : b.Name), Number(f.Bytes),Csv(Extension(f.Name)),
+        w.Write(String.Join(";", new [] {
+            Csv(a==null ? "" : a.Name), Csv(b==null ? "" : b.Name), Number(f.Bytes),
+            Csv(result.SizeOnly && a==null ? "" : Extension(f.Name)),
             Csv(a==null ? "" : (opposite.Status==Only2 ? "Нет пары" : opposite.Status)),
             Csv(b==null ? "" : (g.Status==Only2 ? "Нет пары" : g.Status)),
             Csv(a==null ? "" : a.Dir), Csv(b==null ? "" : b.Dir),
             Number(g.Id), Number(g.A.Count), Number(g.B.Count)
         }));
+        w.Write(";"+Csv(opposite.NewName)+";"+Csv(g.NewName));
+        if (result.SizeOnly) w.Write(";"+Csv(b==null ? "" : Extension(b.Name))+";"+Csv("Только размер"));
+        w.WriteLine();
     }
     static void Record(Group g,List<Op> operations,ref int skipped) {
         if(g.Status==Ready) {
             var f=g.B[0];
-            operations.Add(new Op{ Dir=f.Dir, Old=f.Name, New=g.A[0].Name, Bytes=f.Bytes });
+            operations.Add(new Op{ Dir=f.Dir, Old=f.Name, New=g.Proposed, Bytes=f.Bytes });
         } else if (g.Status!=Same) skipped+=g.B.Count;
     }
-    static Result Compare(string pathA, string pathB, string csv) {
+    static Result Compare(string pathA, string pathB, string csv, bool sizeOnly) {
         pathA=Path.GetFullPath(pathA);
         pathB=Path.GetFullPath(pathB);
         csv=Path.GetFullPath(csv);
         string planPath=csv+".plan";
         Check(!File.Exists(csv) && !File.Exists(planPath) && !File.Exists(csv+".undo") && !File.Exists(csv+".reverse.undo"),
             "Таблица или её служебные файлы уже существуют. Укажи новое имя CSV.");
-        var result=new Result{Csv=csv};
+        var result=new Result{Csv=csv,SizeOnly=sizeOnly};
         Listing a=Input(pathA,1,result), b=Input(pathB,2,result);
         // A redirected DIR can list its own TXT at zero bytes. Such files are never user data here.
         foreach(var side in new [] {a,b}) {
@@ -106,14 +117,18 @@ internal static partial class DirNames {
         }
         result.Root=b.Root; result.First=a.Root; result.Total=b.Files.Count;
         List<Group> inverse;
-        var groups=MatchGroups(a,b,out inverse);
-        var plan=new Batch { Root=b.Root, First=a.Root };
+        var groups=MatchGroups(a,b,sizeOnly,out inverse);
+        var plan=new Batch { Root=b.Root, First=a.Root, SizeOnly=sizeOnly };
         string p=Guid.NewGuid().ToString("N");
         string csvTmp=csv+"."+p+".tmp", planTmp=csvTmp+".plan";
         try {
             using (var stream = new FileStream(csvTmp, FileMode.CreateNew,FileAccess.Write,FileShare.None))
             using (var w = new StreamWriter(stream,new UTF8Encoding(true),65536)) {
-                w.WriteLine("Имя в папке 1;Имя в папке 2;Байт;Расширение;Если менять папку 1;Если менять папку 2;Папка 1;Папка 2;Группа;В папке 1;В папке 2");
+                // Keep the original names and action columns in place. Show each actual destination separately.
+                w.WriteLine("Имя в папке 1;Имя в папке 2;Байт;"+(sizeOnly ? "Расширение 1" : "Расширение")+
+                    ";Если менять папку 1;Если менять папку 2;Папка 1;Папка 2;Группа;В папке 1;В папке 2"+
+                    ";Новое имя в папке 1;Новое имя в папке 2"+
+                    (sizeOnly ? ";Расширение 2;Сравнение" : ""));
                 foreach (var g in groups) {
                     var other=inverse[g.Id-1];
                     Record(g,plan.Ops,ref plan.Skipped);
@@ -135,7 +150,9 @@ internal static partial class DirNames {
             CleanTemp(planTmp);
         }
         result.Count=plan.Ops.Count;
+        result.PlanHash=plan.ContentHash;
         Console.WriteLine("Готова таблица   " + csv);
+        if (sizeOnly) Console.WriteLine("Сравнение только по размеру в байтах. Каждый файл сохранит своё расширение.");
         Console.WriteLine("Файлы не изменены. Исключено файлов и каталогов при чтении   "+result.SkippedEntries);
         Console.WriteLine("В папке 1 можно изменить имён   {0}   {1}", plan.Other.Count,a.Root);
         Console.WriteLine("В папке 2 можно изменить имён   {0}   {1}", plan.Ops.Count,b.Root);

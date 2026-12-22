@@ -19,12 +19,14 @@ internal static partial class DirNames {
     static void HideMyConsole(){ShowWindow(GetConsoleWindow(),0);}
 #endif
     sealed class Result {
-        public string Csv, Root, First;
+        public string Csv, Root, First, PlanHash;
         public int Count, Total, SkippedEntries;
+        public bool SizeOnly;
         public List<ViewRow> Rows=new List<ViewRow>();
     }
     sealed class ViewRow {
         public string OldName {get;set;}
+        public string Reference {get;set;}
         public string Desired {get;set;}
         public string After {get {return State=="Переименован" ? Desired : OldName;}}
         public string Location {get;set;}
@@ -35,12 +37,13 @@ internal static partial class DirNames {
         public string SizeText {get {return Length.ToString("N0",CultureInfo.GetCultureInfo("ru-RU"));}}
         public ViewRow(Group g,Item a,Item b,string root) {
             OldName=b==null ? "" : b.Name;
-            Desired=a==null ? "" : a.Name;
+            Reference=a==null ? "" : a.Name;
+            Desired=g.NewName;
             Location=b==null ? "В образце" : (CI.Equals(b.Dir,root) ? "Корень" : b.Dir.Substring(WithSlash(root).Length));
             Length=(a??b).Bytes;
             Key=g.Id;
             State=g.Status==Only1 ? "Только в образце" : (g.Status==Only2 ? "Нет в образце" : g.Status);
-            Warning=g.Status==Duplicate || g.Status==Taken || g.Status==Many;
+            Warning=g.Status==Duplicate || g.Status==Taken || g.Status==Many || g.Status==UnsafeName;
         }
     }
     static Listing Input(string path,int n,Result result) {
@@ -103,6 +106,14 @@ internal static partial class DirNames {
             throw;
         }
         Check(CI.Equals(batch.Root,root),"Целевая папка не совпадает с выбранной.");
+        // Older plans may have copied the reference extension's casing. Preserve the target's
+        // exact suffix on forward operations. Undo reads the original journal without this step.
+        if (!batch.SizeOnly) {
+            foreach (var op in batch.Ops) {
+                if (Extension(op.Old)!=Extension(op.New)) op.New=NameWithOwnExtension(op.New,op.Old);
+            }
+            batch.Ops.RemoveAll(op=>op.Old==op.New);
+        }
         if (batch.Legacy) {
             // In old listings a redirected TXT was often in its own folder at size zero.
             // Never rename the listing itself. A changed unrelated file must still fail preflight.

@@ -4,17 +4,20 @@
 
 [Инструкция на русском](README.ru.md) · [Download for Windows](https://github.com/MakliJ/DirNames/releases/latest/download/DirNames.exe) · [Releases and checksums](https://github.com/MakliJ/DirNames/releases/latest)
 
-A recovery tool left you with files such as `VID_0037.MP4`. You still have the original names in a backup folder or an old Windows `dir` listing. DirNames looks for a unique match by **exact byte size and extension**, then shows which names it can restore in place.
+A recovery tool left you with files such as `VID_0037.wmv`. You still have the original names in a backup folder or an old Windows `dir` listing. DirNames finds unique pairs by **exact byte size and extension**. If the extensions changed during recovery, select **Не учитывать расширение** (Ignore extension) to match by size alone.
+
+**Each file keeps its own extension in both modes.** Only the part before the last dot comes from the reference. The examples below assume the sizes match.
 
 It works with any extension, including video, photo, audio, document and archive formats. The folders can have different layouts.
 
-| Current name | Reference name | What happens |
-|---|---|---|
-| `VID_0037.MP4` | `Mountain trail.mp4` | One match on each side. The name can be restored. |
-| `Map.png` | `Map.png` | Already correct. |
-| `IMG_0511.JPG` | Two JPGs of the same size | Ambiguous. The file keeps its name. |
+| Current name | Reference name | Default | Ignore extension |
+|---|---|---|---|
+| `VID_0037.wmv` | `Mountain trail.mp4` | No match | `Mountain trail.wmv` |
+| `IMG_0042.JPG` | `Sunrise.jpg` | `Sunrise.JPG` | `Sunrise.JPG` |
+| `audio_17` | `Ocean waves.wav` | No match | `Ocean waves` |
+| `Park.wmv` | `Park.mpeg` | No match | Already correct |
 
-**Review the pairs before applying.** Different files can have the same size and extension. DirNames does not compare the contents of the two folders. Back up important files first.
+**Review the pairs before applying.** Different files can have the same size. DirNames does not compare file contents or convert formats. Back up important files first.
 
 ## Start with two folders
 
@@ -22,12 +25,12 @@ Download [DirNames.exe](https://github.com/MakliJ/DirNames/releases/latest/downl
 
 1. In the **top row**, select the folder with the names you want to keep. Use **Выбрать папку** to browse or drag the folder into the field.
 2. In the **bottom row**, select the folder whose files you want to rename. **Поменять местами** swaps the two rows.
-3. Click **Сравнить** to compare. This step only creates the report and plan.
-4. Check **Сейчас** (current name), **Имя по образцу** (reference name) and the target path above the table. Click **Переименовать** and confirm to apply.
+3. If the extensions changed, check **Не учитывать расширение**. It starts unchecked. Click **Сравнить** to create a report and preview.
+4. Check the target folder and the columns **Сейчас** (current), **Новое имя** (actual new name) and **В образце** (reference). Click **Переименовать** and confirm to apply.
 
-![Folder picker. The top folder provides names and the bottom folder receives them.](docs/select.png)
+![Folder picker with Ignore extension enabled. The top folder provides names and the bottom folder receives them.](docs/select.png)
 
-The preview below uses sample listings. Six files qualify. The four ambiguous JPG entries share group 8, so you can review all candidates together.
+In this size-only preview, six files qualify. Group 8 contains several files of the same size. They are all skipped, even if an extension could narrow down the choices. To switch modes, click **Назад** (Back), change the checkbox and compare again.
 
 ![Preview of a comparison with unique matches, ambiguous names and missing files](docs/preview.png)
 
@@ -39,14 +42,27 @@ Click **Вернуть прежние имена** to undo. After reopening the 
 
 Open `cmd.exe` in the folder containing DirNames.exe. Replace the example paths with your own. For each new comparison, choose an unused CSV filename.
 
-**1. Compare and preview** without renaming any files.
+**1. Create a report** without renaming any files. Choose one of these two commands for a new `pairs.csv`.
+
+Match by size and extension
 
 ```bat
 DirNames.exe match "C:\Example\Original" "C:\Example\Recovered" "pairs.csv"
+```
+
+Match by size alone (Ignore extension)
+
+```bat
+DirNames.exe match "C:\Example\Original" "C:\Example\Recovered" "pairs.csv" --ignore-extension
+```
+
+The mode is saved in the plan. Preview the changes in the selected folder with the same command in either mode.
+
+```bat
 DirNames.exe rename "pairs.csv" "C:\Example\Recovered"
 ```
 
-In the CSV, the first two columns show the names in folders 1 and 2. Columns 5 and 6 show the decision for each direction. Look for **Переименовать** (rename) in the column for the folder you intend to change. **Несколько вариантов** means there are multiple candidates.
+The CSV starts with the two current names. Columns 5 and 6 show the decision for each direction. **Переименовать** means rename and **Несколько вариантов** means multiple candidates. **Новое имя в папке 1** and **Новое имя в папке 2** show the proposed names for the respective folders. A blank new name means no rename.
 
 **2. Apply** after reviewing the CSV. **The final path selects the folder that changes.** Use either of the two original roots. Here, only files in `Recovered` are renamed.
 
@@ -76,7 +92,8 @@ DirNames.exe match "original.txt" "C:\Example\Recovered" "pairs-from-list.csv"
 
 ## What gets skipped?
 
-- Matching is recursive across both trees. Names, timestamps and relative paths are ignored. The final extension is case-insensitive. Files without extensions form their own group.
+- Matching is recursive across both trees. Names, timestamps and relative paths are ignored. By default, the final extension is compared case-insensitively. Files without extensions match only other extensionless files in this mode.
+- Size-only matching requires the byte count to be unique on each side. A file without an extension stays extensionless. If a dotted reference name would introduce an extension, or the new name is invalid on Windows, the row is marked **Имя не подходит** and skipped.
 - A pair must be unique on both sides. Missing matches, ambiguous groups and conflicting names stay out of the plan. A name swap can be completed using temporary names.
 - Direct scans skip hidden and system entries, reparse points, the running executable and its report folder. Saved lists must use standard English or Russian Windows DIR output. Check for access errors when creating them.
 - The UTF-8 CSV uses a semicolon separator. Keep the original unchanged with its `.plan` file. For annotations, save a copy. Use only plans you created or trust.
@@ -90,6 +107,7 @@ From a source checkout on Windows, run the following in PowerShell. The build us
 ```powershell
 .\source\build.cmd
 .\tests\Smoke.ps1
+.\tests\SizeOnly.ps1
 ```
 
 The executable includes the [MIT License](LICENSE). Run `DirNames.exe --license` to read it or `DirNames.exe --help` for help in English and Russian.

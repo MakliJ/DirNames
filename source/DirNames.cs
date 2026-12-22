@@ -1,4 +1,4 @@
-// DirNames 1.2. Windows, .NET Framework 4.x.
+// DirNames 1.3. Windows, .NET Framework 4.x.
 using System;
 using System.Collections.Generic;
 using System.Globalization;
@@ -7,7 +7,7 @@ using System.Text;
 using System.Text.RegularExpressions;
 using System.Reflection;
 [assembly: AssemblyTitle("DirNames")]
-[assembly: AssemblyVersion("1.2.0.0")]
+[assembly: AssemblyVersion("1.3.0.0")]
 
 internal static partial class DirNames {
     static readonly StringComparer CI = StringComparer.OrdinalIgnoreCase;
@@ -25,10 +25,13 @@ internal static partial class DirNames {
     static bool Under(string path, string folder) {
         return CI.Equals(path,folder) || path.StartsWith(WithSlash(folder),StringComparison.OrdinalIgnoreCase);
     }
-    static void Leaf(string s) {
-        Check(s.Length > 0 && s.Length <= 255 && s.IndexOfAny(InvalidChars) < 0 &&
+    static bool ValidLeaf(string s) {
+        return s.Length > 0 && s.Length <= 255 && s.IndexOfAny(InvalidChars) < 0 &&
             !s.EndsWith(".",StringComparison.Ordinal) && !s.EndsWith(" ",StringComparison.Ordinal) &&
-            s.IndexOf('\uFFFD') < 0 && !Device.IsMatch(s),
+            s.IndexOf('\uFFFD') < 0 && !Device.IsMatch(s);
+    }
+    static void Leaf(string s) {
+        Check(ValidLeaf(s),
             "Недопустимое или искажённое имя «" + s + "». Повтори выгрузку через cmd /u.");
     }
     // Validate components before touching the filesystem. Preserve initial spaces in a leaf.
@@ -46,20 +49,28 @@ internal static partial class DirNames {
         int i = name.LastIndexOf('.');
         return i <= 0 ? "" : name.Substring(i);
     }
+    static string NameWithOwnExtension(string reference, string current) {
+        int i=reference.LastIndexOf('.');
+        return (i<=0 ? reference : reference.Substring(0,i)) + Extension(current);
+    }
     static void Help() {
-        Console.WriteLine(@"DirNames 1.2    Match by size and extension / Сравнение по размеру и расширению
+        Console.WriteLine(@"DirNames 1.3    Restore filenames / Восстановление имён файлов
 
-  DirNames.exe match  ""C:\Example\Original"" ""C:\Example\Recovered"" ""pairs.csv""
+  DirNames.exe match  ""C:\Example\Original"" ""C:\Example\Recovered"" ""pairs.csv"" [--ignore-extension]
   DirNames.exe rename ""pairs.csv"" ""C:\Example\Recovered"" [--apply]
   DirNames.exe undo   ""pairs.csv"" ""C:\Example\Recovered"" [--apply]
   DirNames.exe --license    Show the MIT license / Показать лицензию MIT
 
 Replace the example paths with your own. Match two folders or DIR /N /C /S listings.
+By default, match by exact size and extension. Add --ignore-extension to match by size
+alone. Files always keep their own extensions. Review the pairs before applying.
 The last path selects the folder to change. Omit --apply for a preview.
 Names come from the other side of the saved comparison. Double-click to open the GUI.
 
 Замени пути из примера своими.
 Для match укажи две папки или списки TXT из DIR /N /C /S.
+По умолчанию сравниваются размер и расширение. Добавь к match флаг --ignore-extension,
+чтобы сравнить только размер. Файлы сохранят свои расширения. Проверь пары.
 Для rename укажи ту из двух папок, где нужно изменить имена.
 Имена возьмутся из другой колонки таблицы. Без --apply файлы не меняются.
 Двойной щелчок по DirNames.exe открывает окно выбора папок.");
@@ -84,10 +95,12 @@ Names come from the other side of the saved comparison. Double-click to open the
                 return 0;
             }
             string action = args[0].ToLowerInvariant();
-            if (action == "match" && (args.Length == 3 || args.Length == 4)) {
-                string path = Path.GetFullPath(args.Length == 4 ? args[3] : "pairs.csv");
+            bool sizeOnly = action=="match" && args[args.Length-1]=="--ignore-extension";
+            int positional = args.Length - (sizeOnly ? 1 : 0);
+            if (action == "match" && (positional == 3 || positional == 4)) {
+                string path = Path.GetFullPath(positional == 4 ? args[3] : "pairs.csv");
                 Check(CI.Equals(Path.GetExtension(path), ".csv"), "Для таблицы укажи имя с расширением .csv.");
-                Compare(Path.GetFullPath(args[1]), Path.GetFullPath(args[2]), path);
+                Compare(Path.GetFullPath(args[1]), Path.GetFullPath(args[2]), path, sizeOnly);
                 return 0;
             }
             if ((action == "rename" || action == "undo") &&

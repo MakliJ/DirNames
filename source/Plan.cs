@@ -19,11 +19,16 @@ internal static partial class DirNames {
     }
     sealed class Batch {
         public string Root, First, ReportHash;
+        public string ContentHash { get; private set; }
         public int Skipped, OtherSkipped;
-        public bool Reverse, Legacy;
+        public bool Reverse, Legacy, SizeOnly;
         public readonly List<Op> Ops = new List<Op>();
         public readonly List<Op> Other = new List<Op>();
-        static string Tag(bool journal) { return journal ? "DirNames/1/undo" : "DirNames/2/plan"; }
+        // Record the matching rule for later preview and undo. Neither mode changes file extensions.
+        static string Tag(bool journal, bool sizeOnly) {
+            if (sizeOnly) return journal ? "DirNames/2/undo-size-only" : "DirNames/3/plan-size-only";
+            return journal ? "DirNames/1/undo" : "DirNames/2/plan";
+        }
         static void WriteOps(TextWriter w,List<Op> ops) {
             foreach(var op in ops) w.WriteLine(String.Join("\t",new [] {op.Dir,op.Old,op.New,Number(op.Bytes),op.Temp??"",op.Stamp??""}));
         }
@@ -31,7 +36,7 @@ internal static partial class DirNames {
             using (var s = new FileStream(file,FileMode.CreateNew,FileAccess.ReadWrite,FileShare.None)) {
                 s.Position=66;
                 using (var w = new StreamWriter(s,Utf8,65536,true)) {
-                    w.WriteLine(Tag(journal));
+                    w.WriteLine(Tag(journal,SizeOnly));
                     w.WriteLine(Root);
                     w.WriteLine(First);
                     w.WriteLine(ReportHash);
@@ -43,7 +48,8 @@ internal static partial class DirNames {
                     }
                 }
                 s.Position=66;
-                byte[] head = Encoding.ASCII.GetBytes(Digest(s)+"\r\n");
+                ContentHash=Digest(s);
+                byte[] head = Encoding.ASCII.GetBytes(ContentHash+"\r\n");
                 s.Position=0;
                 s.Write(head,0,head.Length);
                 s.Flush(true);
@@ -58,11 +64,12 @@ internal static partial class DirNames {
             var oldNames = new HashSet<string>(CI);
             var newNames = new HashSet<string>(CI);
             var temps = new HashSet<string>(CI);
-            var batch=new Batch();
+            var batch=new Batch { ContentHash=Encoding.ASCII.GetString(head,0,64) };
             using(var r=new StreamReader(s,Utf8,false,65536,true)) {
                 string tag=r.ReadLine();
                 batch.Legacy=!journal && tag=="DirNames/1/plan";
-                Check(tag==Tag(journal) || batch.Legacy,"Неверный тип файла. " + s.Name);
+                batch.SizeOnly=tag==Tag(journal,true);
+                Check(tag==Tag(journal,false) || batch.SizeOnly || batch.Legacy,"Неверный тип файла. " + s.Name);
                 batch.Root=Folder(r.ReadLine());
                 batch.First=Folder(r.ReadLine());
                 batch.ReportHash=r.ReadLine();
@@ -92,7 +99,9 @@ internal static partial class DirNames {
                     Check(Under(m.Dir,batch.Root),"Операция за пределами выбранной папки.");
                     Leaf(m.Old);
                     Leaf(m.New);
-                    Check(m.Bytes>=0 && m.Old!=m.New && CI.Equals(Extension(m.Old),Extension(m.New)) &&
+                    string oldExt=Extension(m.Old), newExt=Extension(m.New);
+                    // Version 1.2 and earlier could change extension case, including in an undo journal.
+                    Check(m.Bytes>=0 && m.Old!=m.New && (batch.SizeOnly ? oldExt==newExt : CI.Equals(oldExt,newExt)) &&
                         oldNames.Add(m.PathOf(m.Old)) && newNames.Add(m.PathOf(m.New)), "Некорректная или повторная операция.");
                     if (journal) {
                         Leaf(m.Temp);

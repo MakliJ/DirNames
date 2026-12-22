@@ -152,18 +152,17 @@ internal static partial class DirNames {
                 if (String.Equals(first.TrimEnd('\\'),second.TrimEnd('\\'),StringComparison.OrdinalIgnoreCase)) {
                     Alert("Указан один и тот же путь. Выбери второй каталог или другую опись."); return;
                 }
+                bool sizeOnly=Part<CheckBox>("IgnoreExtension").IsChecked==true;
                 Working("Сравниваем файлы…");
                 data=await Task.Run(delegate {
                     Directory.CreateDirectory(ReportDirectory);
                     string name="Пары "+DateTime.Now.ToString("yyyy-MM-dd HH-mm-ss fff")+"-"+Guid.NewGuid().ToString("N").Substring(0,5)+".csv";
-                    return Compare(first,second,Path.Combine(ReportDirectory,name));
+                    return Compare(first,second,Path.Combine(ReportDirectory,name),sizeOnly);
                 });
                 changed=false; recovery=false;
                 choose.Visibility=Visibility.Collapsed; results.Visibility=Visibility.Visible;
-                Resize(1140,730);
+                Resize(1240,730);
                 table.ItemsSource=data.Rows;
-                Text("Summary").Text="Подбор по размеру и расширению. Одинаковый размер не гарантирует совпадения содержимого."+
-                    (data.SkippedEntries>0 ? " Исключено при чтении папок и файлов — "+data.SkippedEntries+"." : "");
                 Btn("ShowCsv").ToolTip=Btn("Reveal").ToolTip=data.Csv;
                 RefreshResults();
             } catch(Exception ex) { Alert(ex.Message); }
@@ -186,15 +185,20 @@ internal static partial class DirNames {
             timer.Stop(); query.Clear(); only.IsChecked=false;
             table.ItemsSource=null; data=null;
             choose.Visibility=Visibility.Visible; results.Visibility=Visibility.Collapsed;
-            Resize(820,444); FindUndo();
+            Resize(820,474); FindUndo();
         }
         void RefreshResults() {
+            Text("Summary").Text=(data.SizeOnly ?
+                "Сравнение только по размеру. Расширения файлов сохраняются." :
+                "Подбор по размеру и расширению.")+
+                " Одинаковый размер не гарантирует совпадения содержимого."+
+                (data.SkippedEntries>0 ? " Исключено при чтении папок и файлов — "+data.SkippedEntries+"." : "");
             Text("Count").Text=(recovery ? "Проверь журнал — " : changed ? "Переименовано — " : "К переименованию — ")+data.Count+" из "+data.Total;
             Text("Count").ToolTip=Text("Count").Text;
             Text("Where").Text=(changed ? "Папка с изменёнными именами   " : "Имена изменятся только в папке   ")+data.Root;
             Text("Where").ToolTip="Образец   "+data.First+"\nВторая папка   "+data.Root;
             table.Columns[0].Header=changed ? "Было" : "Сейчас";
-            table.Columns[1].Header=changed ? "Стало" : "Имя по образцу";
+            table.Columns[1].Header=changed ? "Стало" : "Новое имя";
             ((DataGridTextColumn)table.Columns[1]).Binding=new Binding(changed ? "After" : "Desired");
             Btn("Change").Content=changed || recovery ? "Вернуть прежние имена…" : "Переименовать…";
             Btn("Change").IsEnabled=data.Count>0;
@@ -217,7 +221,7 @@ internal static partial class DirNames {
                 if (changed && String.IsNullOrEmpty(row.OldName)) return false;
                 if (actions && row.State!="Переименовать" && row.State!="Переименован") return false;
                 return term.Length==0 || ContainsText(row.OldName,term) || ContainsText(changed ? row.After : row.Desired,term) ||
-                    ContainsText(row.Location,term) || ContainsText(row.State,term);
+                    ContainsText(row.Reference,term) || ContainsText(row.Location,term) || ContainsText(row.State,term);
             };
             Text("Shown").Text="Строк в таблице   "+table.Items.Count+" из "+(changed ? data.Total : data.Rows.Count);
         }
@@ -235,10 +239,14 @@ internal static partial class DirNames {
             string prompt=(undo ? "Файлов в журнале — " : "Файлов для переименования — ")+count+
                 "\n\nПапка, в которой изменятся имена\n"+root+"\n\n"+
                 (undo ? "Вернутся имена до переименования." : "Будет применён весь план, включая скрытые фильтром строки. Папки останутся на месте.");
+            if (!undo && data.SizeOnly)
+                prompt+="\n\nПары найдены только по размеру. Содержимое может различаться.\n"+
+                    "Каждый файл сохранит своё расширение.";
             if (MessageBox.Show(Dialog,prompt,title,MessageBoxButton.OKCancel,MessageBoxImage.Warning,MessageBoxResult.Cancel)!=MessageBoxResult.OK) return;
             try {
                 Working(undo ? "Возвращаем прежние имена…" : "Проверяем и переименовываем файлы…");
-                await Task.Run(()=>Execute(csv,root,undo,true));
+                string previewHash=undo ? null : data.PlanHash;
+                await Task.Run(()=>Execute(csv,root,undo,true,previewHash));
                 if (fromStart) {
                     MessageBox.Show(Dialog,"Прежние имена восстановлены.\n"+root,"Отмена переименования",MessageBoxButton.OK,MessageBoxImage.Information);
                     FindUndo();

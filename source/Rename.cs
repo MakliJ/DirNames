@@ -56,6 +56,7 @@ internal static partial class DirNames {
     static void Describe(Batch b, bool undo) {
         Console.WriteLine("Меняем имена только в   " + b.Root);
         if(!undo) Console.WriteLine("Образец из таблицы      " + b.First);
+        if (b.SizeOnly) Console.WriteLine("Сопоставление только по размеру. Расширения файлов сохраняются.");
         Console.WriteLine("Проверено операций {0}. Пропущено спорных, без пары и с конфликтами {1}.",b.Ops.Count,b.Skipped);
         for (int i=0;i<Math.Min(6,b.Ops.Count);i++) {
             Op op=b.Ops[i];
@@ -63,24 +64,31 @@ internal static partial class DirNames {
         }
         if (b.Ops.Count>6) Console.WriteLine("  Ещё " + Number(b.Ops.Count-6) + ". Полный список в CSV.");
     }
-    static void Execute(string csv,string root,bool undo,bool apply) {
-        string journal=undo ? JournalFor(csv,root) : csv+".undo";
+    static void Execute(string csv,string root,bool undo,bool apply,string previewHash=null) {
+        string forwardJournal=csv+".undo", reverseJournal=csv+".reverse.undo";
+        string journal=undo ? JournalFor(csv,root) : forwardJournal;
         string state=undo ? journal : csv+".plan";
         Check(File.Exists(state), undo ? "Нет журнала для отмены. " + state : "Файл плана должен лежать рядом с таблицей. " + state);
         bool archive=false;
         using (var locked = new FileStream(state,FileMode.Open,FileAccess.Read,FileShare.None)) {
             var b=undo ? Batch.Read(locked,true,root) : FromPlan(locked,csv,root);
             if (!undo) {
-                if(b.Reverse) journal=csv+".reverse.undo";
+                Check(previewHash==null || b.ContentHash==previewHash,
+                    "План изменился после просмотра. Сравни папки заново и проверь таблицу.");
+                if(b.Reverse) journal=reverseJournal;
                 Check(!File.Exists(journal),"В этой папке уже запускали переименование. Для возврата используй undo. Повторно файлы не изменены.");
-                if (File.Exists(csv+(b.Reverse ? ".undo" : ".reverse.undo")))
+                if (File.Exists(b.Reverse ? forwardJournal : reverseJournal))
                     Console.WriteLine("Другую папку уже переименовывали. Имена берутся из сохранённой таблицы.");
                 foreach (var op in b.Ops) {
                     string from=op.PathOf(op.Old),to=op.PathOf(op.New);
                     Check(CI.Equals(b.First,b.Root) || !Under(op.Dir,b.First),
                         "Папки пересекаются. Выбери две отдельные папки, чтобы файлы образца не изменились.");
-                    Check(!CI.Equals(from,csv) && !CI.Equals(from,state) && !CI.Equals(from,journal)
-                        && !CI.Equals(from,Executable) && !CI.Equals(to,journal),"Служебный файл нельзя переименовать. "+from);
+                    Check(!CI.Equals(from,csv) && !CI.Equals(from,state) && !CI.Equals(from,Executable),
+                        "Служебный файл нельзя переименовать. "+from);
+                    // Both journal names are reserved even when only one direction is applied.
+                    Check(!CI.Equals(from,forwardJournal) && !CI.Equals(from,reverseJournal) &&
+                          !CI.Equals(to,forwardJournal) && !CI.Equals(to,reverseJournal),
+                        "Имя совпадает с журналом отмены. Сохрани таблицу вне сравниваемых папок.");
                 }
             }
             Preflight(b,undo);
