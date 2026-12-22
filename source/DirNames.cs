@@ -1,4 +1,4 @@
-// DirNames 1.3. Windows, .NET Framework 4.x.
+// DirNames 1.4. Windows, .NET Framework 4.x.
 using System;
 using System.Collections.Generic;
 using System.Globalization;
@@ -7,7 +7,7 @@ using System.Text;
 using System.Text.RegularExpressions;
 using System.Reflection;
 [assembly: AssemblyTitle("DirNames")]
-[assembly: AssemblyVersion("1.3.0.0")]
+[assembly: AssemblyVersion("1.4.0.0")]
 
 internal static partial class DirNames {
     static readonly StringComparer CI = StringComparer.OrdinalIgnoreCase;
@@ -54,9 +54,10 @@ internal static partial class DirNames {
         return (i<=0 ? reference : reference.Substring(0,i)) + Extension(current);
     }
     static void Help() {
-        Console.WriteLine(@"DirNames 1.3    Restore filenames / Восстановление имён файлов
+        Console.WriteLine(@"DirNames 1.4    Restore filenames / Восстановление имён файлов
 
-  DirNames.exe match  ""C:\Example\Original"" ""C:\Example\Recovered"" ""pairs.csv"" [--ignore-extension]
+  DirNames.exe match  ""C:\Example\Original"" ""C:\Example\Recovered"" ""pairs.csv""
+                      [--ignore-extension] [--min-mb N] [--delta-percent P]
   DirNames.exe rename ""pairs.csv"" ""C:\Example\Recovered"" [--apply]
   DirNames.exe undo   ""pairs.csv"" ""C:\Example\Recovered"" [--apply]
   DirNames.exe --license    Show the MIT license / Показать лицензию MIT
@@ -64,6 +65,8 @@ internal static partial class DirNames {
 Replace the example paths with your own. Match two folders or DIR /N /C /S listings.
 By default, match by exact size and extension. Add --ignore-extension to match by size
 alone. Files always keep their own extensions. Review the pairs before applying.
+--min-mb 10 skips files up to and including 10 MB on both sides (1 MB = 1,048,576 bytes).
+--delta-percent 1 allows up to 1% of the reference size after exact matches.
 The last path selects the folder to change. Omit --apply for a preview.
 Names come from the other side of the saved comparison. Double-click to open the GUI.
 
@@ -71,6 +74,8 @@ Names come from the other side of the saved comparison. Double-click to open the
 Для match укажи две папки или списки TXT из DIR /N /C /S.
 По умолчанию сравниваются размер и расширение. Добавь к match флаг --ignore-extension,
 чтобы сравнить только размер. Файлы сохранят свои расширения. Проверь пары.
+--min-mb 10 исключит файлы до 10 МБ включительно с обеих сторон (1 МБ = 1 048 576 байт).
+--delta-percent 1 допустит разницу до 1% от размера образца после точного подбора.
 Для rename укажи ту из двух папок, где нужно изменить имена.
 Имена возьмутся из другой колонки таблицы. Без --apply файлы не меняются.
 Двойной щелчок по DirNames.exe открывает окно выбора папок.");
@@ -95,12 +100,12 @@ Names come from the other side of the saved comparison. Double-click to open the
                 return 0;
             }
             string action = args[0].ToLowerInvariant();
-            bool sizeOnly = action=="match" && args[args.Length-1]=="--ignore-extension";
-            int positional = args.Length - (sizeOnly ? 1 : 0);
-            if (action == "match" && (positional == 3 || positional == 4)) {
-                string path = Path.GetFullPath(positional == 4 ? args[3] : "pairs.csv");
+            if (action == "match" && args.Length>=3) {
+                string output;
+                MatchOptions options=MatchOptions.Command(args,out output);
+                string path = Path.GetFullPath(output);
                 Check(CI.Equals(Path.GetExtension(path), ".csv"), "Для таблицы укажи имя с расширением .csv.");
-                Compare(Path.GetFullPath(args[1]), Path.GetFullPath(args[2]), path, sizeOnly);
+                Compare(Path.GetFullPath(args[1]), Path.GetFullPath(args[2]), path, options);
                 return 0;
             }
             if ((action == "rename" || action == "undo") &&
@@ -131,6 +136,7 @@ Names come from the other side of the saved comparison. Double-click to open the
         public long Total;
         public readonly List<Item> Files = new List<Item>();
         public readonly HashSet<string> Dirs = new HashSet<string>(CI);
+        public readonly HashSet<string> FilteredNames = new HashSet<string>(CI);
     }
     const RegexOptions Opt = RegexOptions.CultureInvariant | RegexOptions.IgnoreCase | RegexOptions.Compiled;
     static readonly Regex DirectoryLine = new Regex(@"^\s*(?:Содержимое папки|Directory of)\s+(.+)$", Opt);

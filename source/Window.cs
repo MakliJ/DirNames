@@ -17,7 +17,7 @@ internal static partial class DirNames {
         new CompareWindow(args).Dialog.ShowDialog();
     }
 
-    sealed class CompareWindow : Forms.IWin32Window {
+    sealed partial class CompareWindow : Forms.IWin32Window {
         public readonly Window Dialog;
         public IntPtr Handle { get { return new WindowInteropHelper(Dialog).Handle; } }
         readonly TextBox sample, actual, query;
@@ -60,7 +60,7 @@ internal static partial class DirNames {
                 timer.Stop(); timer.Start();
             };
             timer.Tick+=delegate { timer.Stop(); Filter(); };
-            only.Click+=delegate { Filter(); };
+            SetupReview();
             Dialog.Closing+=delegate(object sender,System.ComponentModel.CancelEventArgs e) { e.Cancel=busy; };
             Dialog.Loaded+=delegate { sample.Focus(); FindUndo(); };
         }
@@ -136,7 +136,7 @@ internal static partial class DirNames {
         }
         void Working(string caption) {
             busy=caption!=null;
-            choose.IsEnabled=results.IsEnabled=!busy;
+            choose.IsEnabled=results.IsEnabled=pairPanel.IsEnabled=!busy;
             Part<Border>("Busy").Visibility=Show(busy);
             Text("Activity").Text=caption;
         }
@@ -152,18 +152,17 @@ internal static partial class DirNames {
                 if (String.Equals(first.TrimEnd('\\'),second.TrimEnd('\\'),StringComparison.OrdinalIgnoreCase)) {
                     Alert("Указан один и тот же путь. Выбери второй каталог или другую опись."); return;
                 }
-                bool sizeOnly=Part<CheckBox>("IgnoreExtension").IsChecked==true;
+                var rule=MatchOptions.Parse(Part<CheckBox>("IgnoreExtension").IsChecked==true,
+                    Part<TextBox>("MinMB").Text,Part<TextBox>("DeltaPercent").Text);
                 Working("Сравниваем файлы…");
                 data=await Task.Run(delegate {
                     Directory.CreateDirectory(ReportDirectory);
-                    string name="Пары "+DateTime.Now.ToString("yyyy-MM-dd HH-mm-ss fff")+"-"+Guid.NewGuid().ToString("N").Substring(0,5)+".csv";
-                    return Compare(first,second,Path.Combine(ReportDirectory,name),sizeOnly);
+                    return Compare(first,second,NewReportPath(),rule);
                 });
                 changed=false; recovery=false;
                 choose.Visibility=Visibility.Collapsed; results.Visibility=Visibility.Visible;
-                Resize(1240,730);
+                Resize(1380,792);
                 table.ItemsSource=data.Rows;
-                Btn("ShowCsv").ToolTip=Btn("Reveal").ToolTip=data.Csv;
                 RefreshResults();
             } catch(Exception ex) { Alert(ex.Message); }
             finally { Working(null); }
@@ -182,17 +181,19 @@ internal static partial class DirNames {
         }
         void GoBack() {
             if (busy) return;
-            timer.Stop(); query.Clear(); only.IsChecked=false;
+            timer.Stop(); query.Clear(); only.IsChecked=false; problems.IsChecked=false;
             table.ItemsSource=null; data=null;
             choose.Visibility=Visibility.Visible; results.Visibility=Visibility.Collapsed;
-            Resize(820,474); FindUndo();
+            Resize(844,568); FindUndo();
         }
         void RefreshResults() {
-            Text("Summary").Text=(data.SizeOnly ?
-                "Сравнение только по размеру. Расширения файлов сохраняются." :
-                "Подбор по размеру и расширению.")+
-                " Одинаковый размер не гарантирует совпадения содержимого."+
-                (data.SkippedEntries>0 ? " Исключено при чтении папок и файлов — "+data.SkippedEntries+"." : "");
+            Btn("ShowCsv").ToolTip=Btn("Reveal").ToolTip=data.Csv;
+            Part<DockPanel>("ReviewBar").Visibility=Show(!changed && !recovery);
+            Text("Summary").Text=(data.SizeOnly ? "Без учёта расширения. " : "С учётом расширения. ")+
+                (data.Rule.MinimumMB.HasValue ? "Больше "+data.Rule.MinimumMB.Value.ToString(Ru)+" МБ. Исключено по размеру — "+data.Filtered+". " : "")+
+                "Допуск — "+data.Rule.Tolerance.ToString(Ru)+"%. По допуску — "+data.Approximate+". Вручную — "+data.ManualCount+". "+
+                "Размер не гарантирует совпадения содержимого."+
+                (data.SkippedEntries>0 ? " Исключено при чтении — "+data.SkippedEntries+"." : "");
             Text("Count").Text=(recovery ? "Проверь журнал — " : changed ? "Переименовано — " : "К переименованию — ")+data.Count+" из "+data.Total;
             Text("Count").ToolTip=Text("Count").Text;
             Text("Where").Text=(changed ? "Папка с изменёнными именами   " : "Имена изменятся только в папке   ")+data.Root;
@@ -205,7 +206,7 @@ internal static partial class DirNames {
             Text("Message").Text=recovery ? "Операция прервана. Можно восстановить имена по журналу." :
                 changed ? "Показаны файлы выбранной папки. Пропущенные файлы сохранили свои имена." :
                 data.Count==0 ? "Нет файлов, которым можно однозначно назначить новое имя." :
-                "Поиск влияет только на просмотр. Изменятся все строки с решением «Переименовать».";
+                "Фильтры влияют только на просмотр. Изменятся все строки с решением «Переименовать».";
             Filter();
         }
         static bool ContainsText(string value,string text) {
@@ -214,16 +215,19 @@ internal static partial class DirNames {
         void Filter() {
             if (data==null) return;
             string term=query.Text.Trim();
-            bool actions=only.IsChecked==true;
+            bool actions=only.IsChecked==true, issues=problems.IsChecked==true;
             var view=CollectionViewSource.GetDefaultView(data.Rows);
             view.Filter=delegate(object item) {
                 var row=(ViewRow)item;
                 if (changed && String.IsNullOrEmpty(row.OldName)) return false;
+                if (issues && !row.Problem) return false;
                 if (actions && row.State!="Переименовать" && row.State!="Переименован") return false;
                 return term.Length==0 || ContainsText(row.OldName,term) || ContainsText(changed ? row.After : row.Desired,term) ||
-                    ContainsText(row.Reference,term) || ContainsText(row.Location,term) || ContainsText(row.State,term);
+                    ContainsText(row.ReferencePath,term) || ContainsText(row.Location,term) || ContainsText(row.State,term) ||
+                    ContainsText(row.Method,term);
             };
-            Text("Shown").Text="Строк в таблице   "+table.Items.Count+" из "+(changed ? data.Total : data.Rows.Count);
+            Text("Shown").Text="Строк   "+table.Items.Count+" из "+(changed ? data.Total : data.Rows.Count);
+            ReviewSelection();
         }
         void OpenReport(bool reveal) {
             if (data==null || busy) return;
@@ -239,9 +243,11 @@ internal static partial class DirNames {
             string prompt=(undo ? "Файлов в журнале — " : "Файлов для переименования — ")+count+
                 "\n\nПапка, в которой изменятся имена\n"+root+"\n\n"+
                 (undo ? "Вернутся имена до переименования." : "Будет применён весь план, включая скрытые фильтром строки. Папки останутся на месте.");
-            if (!undo && data.SizeOnly)
-                prompt+="\n\nПары найдены только по размеру. Содержимое может различаться.\n"+
-                    "Каждый файл сохранит своё расширение.";
+            if (!undo) {
+                if(data.Approximate+data.ManualCount>0)
+                    prompt+="\n\nПо допуску — "+data.Approximate+". Вручную — "+data.ManualCount+".";
+                prompt+="\n\nСодержимое может различаться. Каждый файл сохранит своё расширение.";
+            }
             if (MessageBox.Show(Dialog,prompt,title,MessageBoxButton.OKCancel,MessageBoxImage.Warning,MessageBoxResult.Cancel)!=MessageBoxResult.OK) return;
             try {
                 Working(undo ? "Возвращаем прежние имена…" : "Проверяем и переименовываем файлы…");

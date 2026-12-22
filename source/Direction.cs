@@ -20,11 +20,27 @@ internal static partial class DirNames {
 #endif
     sealed class Result {
         public string Csv, Root, First, PlanHash;
-        public int Count, Total, SkippedEntries;
-        public bool SizeOnly;
+        public int Count, Total, SkippedEntries, Filtered, Approximate, ManualCount;
+        public MatchOptions Rule;
+        public Listing Source,Target;
+        public List<Group> Groups;
+        public bool SizeOnly {get {return Rule.IgnoreExtension;}}
         public List<ViewRow> Rows=new List<ViewRow>();
     }
     sealed class ViewRow {
+        public Item A,B;
+        public bool Problem {get;set;}
+        public bool Skipped {get;set;}
+        public string Method {get;set;}
+        public decimal? Delta {get;set;}
+        public string DeltaText {get {return Percent(Delta);}}
+        public string Details {
+            get {
+                return (A==null ? "" : "Образец   "+A.PathName+"   "+A.Bytes.ToString("N0",Ru)+" байт")+
+                    (A==null || B==null ? "" : "\n")+(B==null ? "" : "Сейчас   "+B.PathName+"   "+B.Bytes.ToString("N0",Ru)+" байт");
+            }
+        }
+        public string ReferencePath {get {return A==null ? "" : A.PathName;}}
         public string OldName {get;set;}
         public string Reference {get;set;}
         public string Desired {get;set;}
@@ -34,16 +50,23 @@ internal static partial class DirNames {
         public bool Warning {get;set;}
         public int Key {get;set;}
         public long Length {get;set;}
-        public string SizeText {get {return Length.ToString("N0",CultureInfo.GetCultureInfo("ru-RU"));}}
-        public ViewRow(Group g,Item a,Item b,string root) {
+        public string SizeText {get {return Length.ToString("N0",Ru);}}
+        public ViewRow(Group g,Item a,Item b,Result result) {
+            A=a; B=b; Method=Via(g);
+            if(a!=null && b!=null) Delta=Difference(a.Bytes,b.Bytes);
+            Skipped=g.Skip;
+            Problem=!Skipped && g.Status!=Ready && g.Status!=Same;
             OldName=b==null ? "" : b.Name;
             Reference=a==null ? "" : a.Name;
             Desired=g.NewName;
-            Location=b==null ? "В образце" : (CI.Equals(b.Dir,root) ? "Корень" : b.Dir.Substring(WithSlash(root).Length));
-            Length=(a??b).Bytes;
+            string root=b==null ? result.First : result.Root;
+            string dir=(b??a).Dir;
+            Location=CI.Equals(dir,root) ? "Корень" : dir.Substring(WithSlash(root).Length);
+            if (b==null) Location="Образец · "+Location;
+            Length=(b??a).Bytes;
             Key=g.Id;
             State=g.Status==Only1 ? "Только в образце" : (g.Status==Only2 ? "Нет в образце" : g.Status);
-            Warning=g.Status==Duplicate || g.Status==Taken || g.Status==Many || g.Status==UnsafeName;
+            Warning=Problem;
         }
     }
     static Listing Input(string path,int n,Result result) {

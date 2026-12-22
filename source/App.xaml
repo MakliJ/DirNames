@@ -1,6 +1,6 @@
 <Window xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
  xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
- Title="Сравнение файлов" Width="820" Height="474" MinWidth="712" MinHeight="456"
+ Title="Сравнение файлов" Width="844" Height="568" MinWidth="742" MinHeight="554"
  FontFamily="Segoe UI" FontSize="14" Foreground="#182636" Background="White"
  WindowStartupLocation="CenterScreen" UseLayoutRounding="True" TextOptions.TextFormattingMode="Display">
  <Window.Resources>
@@ -56,6 +56,14 @@
    <Setter Property="FontWeight" Value="SemiBold"/>
   </Style>
   <Style x:Key="size" TargetType="TextBlock" BasedOn="{StaticResource cell}"><Setter Property="TextAlignment" Value="Right"/></Style>
+  <Style x:Key="fileSize" TargetType="TextBlock" BasedOn="{StaticResource size}"><Setter Property="ToolTip" Value="{Binding Details}"/></Style>
+  <Style x:Key="delta" TargetType="TextBlock" BasedOn="{StaticResource size}">
+   <Setter Property="ToolTip" Value="{Binding Details}"/>
+   <Style.Triggers>
+    <DataTrigger Binding="{Binding Method}" Value="По допуску"><Setter Property="Foreground" Value="#9B4C0E"/><Setter Property="FontWeight" Value="SemiBold"/></DataTrigger>
+    <DataTrigger Binding="{Binding Method}" Value="Вручную"><Setter Property="Foreground" Value="#005BA0"/><Setter Property="FontWeight" Value="SemiBold"/></DataTrigger>
+   </Style.Triggers>
+  </Style>
   <Style x:Key="verdict" TargetType="TextBlock" BasedOn="{StaticResource cell}">
    <Setter Property="Foreground" Value="#5A6471"/>
    <Style.Triggers>
@@ -100,16 +108,35 @@
     <TextBlock Name="ModeNote" Margin="19,4,0,0" FontSize="13">
      <TextBlock.Style>
       <Style TargetType="TextBlock" BasedOn="{StaticResource hint}">
-       <Setter Property="Text" Value="Сравним размер в байтах и расширение. Включи, если при восстановлении расширения изменились."/>
+       <Setter Property="Text" Value="Подбираем пары с одинаковым расширением. Включи, если расширения изменились."/>
        <Style.Triggers>
         <DataTrigger Binding="{Binding ElementName=IgnoreExtension,Path=IsChecked}" Value="True">
-         <Setter Property="Text" Value="Сравним только размер в байтах. Каждый файл сохранит своё расширение."/>
+         <Setter Property="Text" Value="Сравним файлы по размеру независимо от формата. Каждый сохранит своё расширение."/>
          <Setter Property="Foreground" Value="#984E0F"/>
         </DataTrigger>
        </Style.Triggers>
       </Style>
      </TextBlock.Style>
     </TextBlock>
+    <Grid Margin="0,19,0,0">
+     <Grid.ColumnDefinitions><ColumnDefinition Width="*"/><ColumnDefinition Width="26"/><ColumnDefinition Width="*"/></Grid.ColumnDefinitions>
+     <StackPanel>
+      <Label Target="{Binding ElementName=MinMB}" FontWeight="SemiBold" Padding="0,0,0,6">Минимальный размер, МБ</Label>
+      <Grid>
+       <TextBox Name="MinMB" AllowDrop="False" AutomationProperties.Name="Минимальный размер, МБ" ToolTip="Только файлы строго больше порога. 1 МБ = 1 048 576 байт."/>
+       <TextBlock Name="MinHint" Text="Без ограничения" Margin="11,0,0,0" IsHitTestVisible="False" Foreground="#637385" VerticalAlignment="Center"/>
+      </Grid>
+      <TextBlock Style="{StaticResource hint}" FontSize="13" Margin="0,6,0,0">Файлы до этого размера включительно пропустим.</TextBlock>
+     </StackPanel>
+     <StackPanel Grid.Column="2">
+      <Label Target="{Binding ElementName=DeltaPercent}" FontWeight="SemiBold" Padding="0,0,0,6">Допустимая разница в размере, %</Label>
+      <Grid>
+       <TextBox Name="DeltaPercent" AllowDrop="False" AutomationProperties.Name="Допустимая разница в размере, %" ToolTip="Разница в процентах от размера образца. Например, 1 или 0,5. Граница включается."/>
+       <TextBlock Name="DeltaHint" Text="0 — только точные совпадения" Margin="11,0,0,0" IsHitTestVisible="False" Foreground="#637385" VerticalAlignment="Center"/>
+      </Grid>
+      <TextBlock Style="{StaticResource hint}" FontSize="13" Margin="0,6,0,0">После точных пар найдём ближайшие по размеру.</TextBlock>
+     </StackPanel>
+    </Grid>
    </StackPanel>
    <Border Grid.Row="1" BorderBrush="#E0E5EA" BorderThickness="0,1,0,0" Background="#F4F6F8" Padding="28,16">
     <DockPanel>
@@ -129,16 +156,17 @@
     </DockPanel>
     <TextBlock Name="Where" Margin="0,6,0,0" Foreground="#425769" TextTrimming="CharacterEllipsis"/>
     <DockPanel Margin="0,14,0,0">
-     <Grid DockPanel.Dock="Left" Width="245">
+     <Grid DockPanel.Dock="Left" Width="218">
       <TextBox Name="Query" Height="32" AutomationProperties.Name="Найти по имени"/>
       <TextBlock Name="QueryHint" VerticalAlignment="Center" Margin="11,0,0,0" Foreground="#627386" IsHitTestVisible="False">Поиск по имени или папке</TextBlock>
      </Grid>
      <CheckBox Name="OnlyActions" VerticalAlignment="Center" Margin="18,0,0,0">Только изменения</CheckBox>
+     <CheckBox Name="OnlyProblems" VerticalAlignment="Center" Margin="18,0,0,0" ToolTip="Оставить файлы без пары, неоднозначные совпадения и конфликты имён.">Только проблемные</CheckBox>
      <TextBlock Name="Shown" Foreground="#526376" HorizontalAlignment="Right" VerticalAlignment="Center"/>
     </DockPanel>
    </StackPanel>
    <DataGrid Grid.Row="1" Name="Table" IsReadOnly="True" AutoGenerateColumns="False" CanUserAddRows="False" CanUserDeleteRows="False"
-    SelectionUnit="FullRow" HeadersVisibility="Column" CanUserReorderColumns="False" RowHeight="32" Margin="22,0" BorderBrush="#D7DFE8"
+    SelectionUnit="FullRow" SelectionMode="Single" HeadersVisibility="Column" CanUserReorderColumns="False" RowHeight="32" Margin="22,0" BorderBrush="#D7DFE8"
     Background="#FFF" GridLinesVisibility="Horizontal" HorizontalGridLinesBrush="#EEF1F4" RowBackground="White"
     AlternatingRowBackground="#FAFBFD" EnableRowVirtualization="True" VirtualizingPanel.VirtualizationMode="Recycling">
     <DataGrid.Resources>
@@ -149,14 +177,22 @@
      <DataGridTextColumn Header="Сейчас" Width="1*" MinWidth="145" Binding="{Binding OldName}" ElementStyle="{StaticResource cell}"/>
      <DataGridTextColumn Header="Новое имя" Width="1.12*" MinWidth="150" Binding="{Binding Desired}" ElementStyle="{StaticResource proposed}"/>
      <DataGridTextColumn Header="В образце" Width="1.05*" MinWidth="140" Binding="{Binding Reference}" ElementStyle="{StaticResource cell}"/>
-     <DataGridTextColumn Header="Размер, байт" Width="125" Binding="{Binding SizeText}" ElementStyle="{StaticResource size}" SortMemberPath="Length"/>
-     <DataGridTextColumn Header="Решение" Width="183" Binding="{Binding State}" ElementStyle="{StaticResource verdict}"/>
-     <DataGridTextColumn Header="Папка" Width=".85*" MinWidth="112" Binding="{Binding Location}" ElementStyle="{StaticResource cell}"/>
-     <DataGridTextColumn Header="Группа" Width="78" Binding="{Binding Key}" ElementStyle="{StaticResource size}"/>
+     <DataGridTextColumn Header="Размер, байт" Width="128" Binding="{Binding SizeText}" ElementStyle="{StaticResource fileSize}" SortMemberPath="Length"/>
+     <DataGridTextColumn Header="Дельта, %" Width="98" Binding="{Binding DeltaText}" ElementStyle="{StaticResource delta}" SortMemberPath="Delta"/>
+     <DataGridTextColumn Header="Подбор" Width="110" Binding="{Binding Method}" ElementStyle="{StaticResource cell}"/>
+     <DataGridTextColumn Header="Решение" Width="175" Binding="{Binding State}" ElementStyle="{StaticResource verdict}"/>
+     <DataGridTextColumn Header="Папка" Width=".75*" MinWidth="105" Binding="{Binding Location}" ElementStyle="{StaticResource cell}"/>
+     <DataGridTextColumn Header="Группа" Width="75" Binding="{Binding Key}" ElementStyle="{StaticResource size}"/>
     </DataGrid.Columns>
    </DataGrid>
    <StackPanel Grid.Row="2" Margin="0,0,0,0">
-    <TextBlock Name="Summary" Style="{StaticResource hint}" FontSize="13" Margin="22,10,22,13"/>
+    <DockPanel Name="ReviewBar" Margin="22,10,22,0">
+     <Button Name="Pick" Height="32" FontWeight="SemiBold" Foreground="#005A9C" IsEnabled="False">Подобрать пару…</Button>
+     <Button Name="Split" Height="32" Margin="8,0,0,0" Visibility="Collapsed">Разъединить</Button>
+     <Button Name="Skip" Height="32" Margin="8,0,0,0" IsEnabled="False">Пропустить</Button>
+     <TextBlock Name="ReviewHint" Style="{StaticResource hint}" FontSize="13" Margin="14,0,0,0" VerticalAlignment="Center"/>
+    </DockPanel>
+    <TextBlock Name="Summary" Style="{StaticResource hint}" FontSize="13" Margin="22,9,22,11"/>
     <Border BorderBrush="#E0E5EA" BorderThickness="0,1,0,0" Background="#F4F6F8" Padding="22,14">
      <DockPanel>
       <Button Name="Change" Style="{StaticResource primary}" DockPanel.Dock="Right"/>
@@ -165,6 +201,49 @@
      </DockPanel>
     </Border>
    </StackPanel>
+  </Grid>
+  <Grid Name="PairPanel" Visibility="Collapsed">
+   <Grid.RowDefinitions><RowDefinition Height="Auto"/><RowDefinition Height="*"/><RowDefinition Height="Auto"/></Grid.RowDefinitions>
+   <StackPanel Margin="24,20,24,12">
+    <TextBlock Name="PairTitle" Style="{StaticResource title}"/>
+    <TextBlock Name="PairAnchor" Margin="0,6,0,0" FontSize="15" FontWeight="SemiBold" TextTrimming="CharacterEllipsis"/>
+    <TextBlock Name="PairInfo" Style="{StaticResource hint}" Margin="0,5,0,0"/>
+    <DockPanel Margin="0,17,0,0">
+     <Grid Width="245">
+      <TextBox Name="PairSearch" Height="34" AutomationProperties.Name="Найти вариант"/>
+      <TextBlock Name="PairHint" Text="Поиск по имени или папке" Foreground="#637385" Margin="11,0,0,0" IsHitTestVisible="False" VerticalAlignment="Center"/>
+     </Grid>
+     <CheckBox Name="Outside" Margin="18,0,0,0" VerticalAlignment="Center">Показать и за пределами допуска</CheckBox>
+     <TextBlock Name="PairCount" HorizontalAlignment="Right" VerticalAlignment="Center" Foreground="#526376"/>
+    </DockPanel>
+   </StackPanel>
+   <Grid Grid.Row="1" Margin="24,0">
+    <DataGrid Name="PairTable" IsReadOnly="True" AutoGenerateColumns="False" CanUserAddRows="False" CanUserDeleteRows="False"
+      SelectionUnit="FullRow" SelectionMode="Single" HeadersVisibility="Column" CanUserReorderColumns="False" RowHeight="34"
+      Background="White" GridLinesVisibility="Horizontal" HorizontalGridLinesBrush="#EEF1F4" RowBackground="White"
+      AlternatingRowBackground="#FAFBFD" BorderBrush="#D7DFE8" EnableRowVirtualization="True">
+     <DataGrid.Resources>
+      <SolidColorBrush x:Key="{x:Static SystemColors.HighlightBrushKey}" Color="#D8E9FC"/>
+      <SolidColorBrush x:Key="{x:Static SystemColors.HighlightTextBrushKey}" Color="#142B40"/>
+     </DataGrid.Resources>
+     <DataGrid.Columns>
+      <DataGridTextColumn Header="Файл" Width="1*" MinWidth="145" Binding="{Binding Name}" ElementStyle="{StaticResource cell}"/>
+      <DataGridTextColumn Header="Новое имя" Width="1.1*" MinWidth="150" Binding="{Binding Proposed}" ElementStyle="{StaticResource proposed}"/>
+      <DataGridTextColumn Header="Размер, байт" Width="132" Binding="{Binding SizeText}" ElementStyle="{StaticResource size}" SortMemberPath="Bytes"/>
+      <DataGridTextColumn Header="Дельта, %" Width="105" Binding="{Binding DeltaText}" ElementStyle="{StaticResource size}" SortMemberPath="Delta"/>
+      <DataGridTextColumn Header="Разница" Width="162" Binding="{Binding Verdict}" ElementStyle="{StaticResource cell}"/>
+      <DataGridTextColumn Header="Папка" Width="1.4*" MinWidth="150" Binding="{Binding Folder}" ElementStyle="{StaticResource cell}"/>
+     </DataGrid.Columns>
+    </DataGrid>
+    <TextBlock Name="NoChoices" Style="{StaticResource hint}" FontSize="15" HorizontalAlignment="Center" VerticalAlignment="Center" TextAlignment="Center" Margin="26" IsHitTestVisible="False"/>
+   </Grid>
+   <Border Grid.Row="2" Margin="0,16,0,0" BorderBrush="#E0E5EA" BorderThickness="0,1,0,0" Background="#F4F6F8" Padding="24,16">
+    <DockPanel>
+     <Button Name="PairApply" Style="{StaticResource primary}" DockPanel.Dock="Right" IsEnabled="False">Связать</Button>
+     <Button Name="PairCancel" DockPanel.Dock="Left">Отмена</Button>
+     <TextBlock Name="PairPreview" VerticalAlignment="Center" TextWrapping="Wrap" Foreground="#41566A" Margin="18,0"/>
+    </DockPanel>
+   </Border>
   </Grid>
   <Border Name="Busy" Background="#F4FFFFFF" Visibility="Collapsed">
    <StackPanel HorizontalAlignment="Center" VerticalAlignment="Center">
