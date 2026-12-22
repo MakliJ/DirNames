@@ -1,0 +1,27 @@
+# Local builds and archives
+*.exe
+*.dll
+*.pdb
+*.zip
+bin/
+obj/
+.vs/
+
+# Input listings, comparison reports, plans, recovery journals and temporary files
+*.txt
+*.csv
+*.plan
+*.undo
+*.undo.*
+*.done
+*.tmp
+*.log
+Таблицы/
+.dn-*
+
+# Machine settings
+desktop.ini
+Thumbs.db
+.env
+.env.*
+*.user

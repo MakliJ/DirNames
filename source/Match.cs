@@ -1,0 +1,154 @@
+using System;
+using System.Collections.Generic;
+using System.IO;
+using System.Text;
+
+internal static partial class DirNames {
+    const string Ready = "Переименовать", Same = "Имя совпадает", Many = "Несколько вариантов";
+    const string Only1 = "Только в первой", Only2 = "Только во второй";
+    const string Taken = "Имя занято", Duplicate = "Конфликт имён";
+    sealed class Group {
+        public int Id;
+        public string Status;
+        public List<Item> A = new List<Item>(), B = new List<Item>();
+        public string Target { get { return Join(B[0].Dir,A[0].Name); } }
+    }
+    // Key independent of the file's name, parent directory, timestamp and position.
+    static void Collect(List<Item> files, bool first, List<Group> groups, Dictionary<string,Group> keys) {
+        foreach (var item in files) {
+            string key = Number(item.Bytes) + "|" + Extension(item.Name);
+            Group g;
+            if (!keys.TryGetValue(key,out g)) {
+                g = new Group { Id=groups.Count+1 };
+                keys.Add(key,g);
+                groups.Add(g);
+            }
+            (first ? g.A : g.B).Add(item);
+        }
+    }
+    static List<Group> MatchGroups(Listing a, Listing b,out List<Group> inverse) {
+        var groups = new List<Group>();
+        var keys = new Dictionary<string,Group>(CI);
+        Collect(a.Files,true,groups,keys);
+        Collect(b.Files,false,groups,keys);
+        inverse=new List<Group>(groups.Count);
+        foreach (var g in groups) inverse.Add(new Group { Id=g.Id,A=g.B,B=g.A });
+        Resolve(groups,b);
+        Resolve(inverse,a);
+        return groups;
+    }
+    static void Resolve(List<Group> groups, Listing b) {
+        var destinations = new Dictionary<string,Group>(CI);
+        var occupied = new Queue<string>();
+        foreach (var g in groups) {
+            if (g.A.Count==0) g.Status=Only2;
+            else if (g.B.Count==0) g.Status=Only1;
+            else if (g.A.Count!=1 || g.B.Count!=1) g.Status=Many;
+            else if (g.A[0].Name==g.B[0].Name) g.Status=Same;
+            else {
+                Group prev;
+                if (b.Dirs.Contains(g.Target)) g.Status=Taken;
+                else if (destinations.TryGetValue(g.Target,out prev)) {
+                    g.Status=Duplicate;
+                    prev.Status=Duplicate;
+                } else {
+                    destinations.Add(g.Target,g);
+                    g.Status=Ready;
+                }
+            }
+        }
+        // Propagate collisions through a chain. A cycle with no external blocker is safe.
+        foreach (var g in groups) if (g.Status!=Ready) foreach(var second in g.B) occupied.Enqueue(second.PathName);
+        while (occupied.Count>0) {
+            Group g;
+            if (destinations.TryGetValue(occupied.Dequeue(),out g) && g.Status==Ready) {
+                g.Status=Taken;
+                occupied.Enqueue(g.B[0].PathName);
+            }
+        }
+    }
+    static string Csv(string s) {
+        // Excel must not interpret a filename as a formula. The plan holds the exact raw name.
+        string t=s.TrimStart(' ','\t','\u00a0','\ufeff');
+        if (t.Length>0 && "=+-@＝＋－＠".IndexOf(t[0])>=0) s="'"+s;
+        return "\"" + s.Replace("\"","\"\"") + "\"";
+    }
+    static void WriteRow(TextWriter w, Group g, Group opposite, Item a, Item b,Result result) {
+        Item f = a ?? b;
+        if (InWindow) result.Rows.Add(new ViewRow(g,a,b,result.Root));
+        w.WriteLine(String.Join(";", new [] {
+            Csv(a==null ? "" : a.Name), Csv(b==null ? "" : b.Name), Number(f.Bytes),Csv(Extension(f.Name)),
+            Csv(a==null ? "" : (opposite.Status==Only2 ? "Нет пары" : opposite.Status)),
+            Csv(b==null ? "" : (g.Status==Only2 ? "Нет пары" : g.Status)),
+            Csv(a==null ? "" : a.Dir), Csv(b==null ? "" : b.Dir),
+            Number(g.Id), Number(g.A.Count), Number(g.B.Count)
+        }));
+    }
+    static void Record(Group g,List<Op> operations,ref int skipped) {
+        if(g.Status==Ready) {
+            var f=g.B[0];
+            operations.Add(new Op{ Dir=f.Dir, Old=f.Name, New=g.A[0].Name, Bytes=f.Bytes });
+        } else if (g.Status!=Same) skipped+=g.B.Count;
+    }
+    static Result Compare(string pathA, string pathB, string csv) {
+        pathA=Path.GetFullPath(pathA);
+        pathB=Path.GetFullPath(pathB);
+        csv=Path.GetFullPath(csv);
+        string planPath=csv+".plan";
+        Check(!File.Exists(csv) && !File.Exists(planPath) && !File.Exists(csv+".undo") && !File.Exists(csv+".reverse.undo"),
+            "Таблица или её служебные файлы уже существуют. Укажи новое имя CSV.");
+        var result=new Result{Csv=csv};
+        Listing a=Input(pathA,1,result), b=Input(pathB,2,result);
+        // A redirected DIR can list its own TXT at zero bytes. Such files are never user data here.
+        foreach(var side in new [] {a,b}) {
+            result.SkippedEntries+=side.Files.RemoveAll(f=>CI.Equals(f.PathName,pathA) || CI.Equals(f.PathName,pathB)
+                || CI.Equals(f.PathName,Executable) || Under(f.Dir,ReportDirectory));
+        }
+        result.Root=b.Root; result.First=a.Root; result.Total=b.Files.Count;
+        List<Group> inverse;
+        var groups=MatchGroups(a,b,out inverse);
+        var plan=new Batch { Root=b.Root, First=a.Root };
+        string p=Guid.NewGuid().ToString("N");
+        string csvTmp=csv+"."+p+".tmp", planTmp=csvTmp+".plan";
+        try {
+            using (var stream = new FileStream(csvTmp, FileMode.CreateNew,FileAccess.Write,FileShare.None))
+            using (var w = new StreamWriter(stream,new UTF8Encoding(true),65536)) {
+                w.WriteLine("Имя в папке 1;Имя в папке 2;Байт;Расширение;Если менять папку 1;Если менять папку 2;Папка 1;Папка 2;Группа;В папке 1;В папке 2");
+                foreach (var g in groups) {
+                    var other=inverse[g.Id-1];
+                    Record(g,plan.Ops,ref plan.Skipped);
+                    Record(other,plan.Other,ref plan.OtherSkipped);
+                    if (g.A.Count==1 && g.B.Count==1) WriteRow(w,g,other,g.A[0],g.B[0],result);
+                    else {
+                        // Keep all candidates with one group number. Never manufacture pairs or an N x M product.
+                        foreach(var f in g.A) WriteRow(w,g,other,f,null,result);
+                        foreach(var f in g.B) WriteRow(w,g,other,null,f,result);
+                    }
+                }
+            }
+            plan.ReportHash=Digest(csvTmp);
+            plan.Write(planTmp,false);
+            File.Move(csvTmp,csv);
+            File.Move(planTmp,planPath);
+        } finally {
+            CleanTemp(csvTmp);
+            CleanTemp(planTmp);
+        }
+        result.Count=plan.Ops.Count;
+        Console.WriteLine("Готова таблица   " + csv);
+        Console.WriteLine("Файлы не изменены. Исключено файлов и каталогов при чтении   "+result.SkippedEntries);
+        Console.WriteLine("В папке 1 можно изменить имён   {0}   {1}", plan.Other.Count,a.Root);
+        Console.WriteLine("В папке 2 можно изменить имён   {0}   {1}", plan.Ops.Count,b.Root);
+        Console.WriteLine("Выбери одно направление. Команды для проверки без изменений");
+        Console.WriteLine("  DirNames.exe rename \"{0}\" {1}",csv,QuoteFolder(a.Root));
+        Console.WriteLine("  DirNames.exe rename \"{0}\" {1}",csv,QuoteFolder(b.Root));
+        return result;
+    }
+    static string QuoteFolder(string s) {
+        return s.EndsWith("\\",StringComparison.Ordinal) ? s : "\"" + s + "\"";
+    }
+    static void CleanTemp(string p) {
+        try { File.Delete(p); }
+        catch (Exception e) { Console.Error.WriteLine("Не удалось убрать временный файл " + p + ". " + e.Message); }
+    }
+}
